@@ -382,6 +382,7 @@ export default {
       descending: '降序排列',
     },
     // Card size
+    sideCamera: '在卡片旁顯示即時畫面',
     cardSize: {
       small: '小卡片',
       medium: '中卡片',

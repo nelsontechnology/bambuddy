@@ -374,6 +374,7 @@ export default {
       ascending: "По возрастанию",
       descending: "По убыванию",
     },
+    sideCamera: 'Трансляция рядом с карточками',
     cardSize: {
       small: "Маленькие карточки",
       medium: "Средние карточки",

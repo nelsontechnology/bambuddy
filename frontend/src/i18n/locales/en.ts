@@ -384,6 +384,7 @@ export default {
       descending: 'Sort descending',
     },
     // Card size
+    sideCamera: 'Live view beside cards',
     cardSize: {
       small: 'Small cards',
       medium: 'Medium cards',

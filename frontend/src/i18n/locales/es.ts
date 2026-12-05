@@ -382,6 +382,7 @@ export default {
       descending: 'Orden descendente',
     },
     // Card size
+    sideCamera: 'Vista en vivo junto a las tarjetas',
     cardSize: {
       small: 'Tarjetas pequeñas',
       medium: 'Tarjetas medianas',
