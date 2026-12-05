@@ -351,6 +351,7 @@ export default {
       descending: '降順で並べ替え',
     },
     // Card size
+    sideCamera: 'カードの横にライブビュー',
     cardSize: {
       small: '小',
       medium: '中',

@@ -352,6 +352,7 @@ export default {
       descending: 'Tri décroissant',
     },
     // Card size
+    sideCamera: 'Vue en direct à côté des cartes',
     cardSize: {
       small: 'Petites cartes',
       medium: 'Cartes moyennes',

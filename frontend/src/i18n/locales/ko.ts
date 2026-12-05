@@ -338,6 +338,7 @@ export default {
       ascending: '오름차순 정렬',
       descending: '내림차순 정렬'
     },
+    sideCamera: '카드 옆에 라이브 보기',
     cardSize: {
       small: '작은 카드',
       medium: '중간 카드',

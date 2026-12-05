@@ -352,6 +352,7 @@ export default {
       descending: 'Aflopend sorteren',
     },
     // Card size
+    sideCamera: 'Liveweergave naast kaarten',
     cardSize: {
       small: 'Kleine kaarten',
       medium: 'Middelgrote kaarten',

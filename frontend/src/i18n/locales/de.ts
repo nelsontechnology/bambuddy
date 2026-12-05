@@ -352,6 +352,7 @@ export default {
       descending: 'Absteigend sortieren',
     },
     // Card size
+    sideCamera: 'Live-Ansicht neben Karten',
     cardSize: {
       small: 'Kleine Karten',
       medium: 'Mittlere Karten',

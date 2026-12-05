@@ -209,6 +209,7 @@ import { getColorName, parseFilamentColor, isLightColor } from '../utils/colors'
 import { NumberInput } from '../components/NumberInput';
 import { getCurrencySymbol } from '../utils/currency';
 import { useUiSettings } from '../hooks/useUiSettings';
+import { PrinterSideCamera } from '../components/PrinterSideCamera';
 import { isSlicedLibraryFile, mayBeSlicedFileName } from '../utils/libraryFiles';
 
 /** The spool Bambuddy has assigned to a slot the printer reports loaded but
@@ -2140,6 +2141,7 @@ function PrinterCard({
   aiDetection,
   aiLastError = null,
   aiLastErrorCode = null,
+  sideCamera = false,
 }: {
   printer: Printer;
   hideIfDisconnected?: boolean;
@@ -2182,6 +2184,8 @@ function PrinterCard({
   aiDetection?: AiDetection;
   aiLastError?: string | null;
   aiLastErrorCode?: string | null;
+  /** Show the live camera beside the card, at the card's height. */
+  sideCamera?: boolean;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -3927,7 +3931,7 @@ function PrinterCard({
     </div>
   );
 
-  return (
+  const cardElement = (
     <Card
       id={`printer-card-${printer.id}`}
       className={`relative flex h-full flex-col ${isSelected ? 'ring-2 ring-bambu-green' : ''} ${selectionMode || viewMode === 'compact' ? 'cursor-pointer' : ''}`}
@@ -7855,6 +7859,19 @@ function PrinterCard({
       })()}
     </Card>
   );
+
+  if (!sideCamera) return cardElement;
+  return (
+    <PrinterSideCamera
+      printerId={printer.id}
+      printerName={printer.name}
+      cameraRotation={printer.camera_rotation}
+      canView={hasPermission('camera:view')}
+      onOpen={() => openCameraIn(cameraViewMode)}
+    >
+      {cardElement}
+    </PrinterSideCamera>
+  );
 }
 
 /**
@@ -9138,6 +9155,12 @@ export function PrintersPage() {
     const saved = localStorage.getItem('printerCardSize');
     return saved ? parseInt(saved, 10) : 2; // Default to medium
   });
+  // Live camera beside each card (opt-in, per browser). Not on S: compact
+  // cards are too short for a useful picture.
+  const [sideCameraOn, setSideCameraOn] = useState<boolean>(
+    () => localStorage.getItem('printerCardSideCamera') === 'true'
+  );
+  const sideCamera = sideCameraOn && cardSize >= 2;
   // Page view: 'cards' = printer cards (default), 'camwall' = grid of live camera tiles
   const [pageView, setPageView] = useState<'cards' | 'camwall'>(() => {
     return localStorage.getItem('printerPageView') === 'camwall' ? 'camwall' : 'cards';
@@ -9594,6 +9617,10 @@ export function PrintersPage() {
 
   // Grid classes based on card size (1=small, 2=medium, 3=large, 4=xl)
   const getGridClasses = () => {
+    // Each grid item is a card plus its camera, so it needs about twice the width.
+    if (sideCamera) {
+      return cardSize === 2 ? 'grid-cols-1 2xl:grid-cols-2' : 'grid-cols-1';
+    }
     switch (cardSize) {
       case 1: return 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'; // S: many small cards
       case 2: return 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'; // M: medium cards
@@ -10000,6 +10027,26 @@ export function PrintersPage() {
         </RouterLink>
       )}
 
+      {/* Live view beside cards toggle */}
+      {pageView === 'cards' && (
+        <button
+          type="button"
+          onClick={() => {
+            const next = !sideCameraOn;
+            setSideCameraOn(next);
+            localStorage.setItem('printerCardSideCamera', String(next));
+          }}
+          aria-pressed={sideCameraOn}
+          className={`flex h-8 items-center gap-1 rounded-lg border border-bambu-dark-tertiary px-2 text-xs font-medium transition-colors ${
+            sideCameraOn ? 'bg-bambu-green text-white' : 'bg-bambu-dark text-white hover:bg-bambu-dark-tertiary'
+          } ${inMenu ? 'w-full justify-center' : ''}`}
+          title={t('printers.sideCamera')}
+        >
+          <Video className="w-3.5 h-3.5" />
+          {inMenu && <span>{t('printers.sideCamera')}</span>}
+        </button>
+      )}
+
       {/* Card size selector */}
       <div className={`flex h-8 items-center bg-bambu-dark rounded-lg border border-bambu-dark-tertiary ${inMenu ? 'w-full' : ''}`}>
         {cardSizeLabels.map((label, index) => {
@@ -10340,6 +10387,7 @@ export function PrintersPage() {
                       aiDetection={aiPrinterStatus?.enabled ? aiPrinterStatus.per_printer[String(printer.id)] : undefined}
                       aiLastError={aiPrinterStatus?.last_error ?? null}
                       aiLastErrorCode={octoEverywherePrinterStatus?.enabled ? octoEverywherePrinterStatus.last_error_code : null}
+                      sideCamera={sideCamera}
                     />
                   ))}
                 </div>
@@ -10393,6 +10441,7 @@ export function PrintersPage() {
               aiDetection={aiPrinterStatus?.enabled ? aiPrinterStatus.per_printer[String(printer.id)] : undefined}
               aiLastError={aiPrinterStatus?.last_error ?? null}
               aiLastErrorCode={octoEverywherePrinterStatus?.enabled ? octoEverywherePrinterStatus.last_error_code : null}
+              sideCamera={sideCamera}
             />
           ))}
         </div>

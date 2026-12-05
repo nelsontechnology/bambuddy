@@ -352,6 +352,7 @@ export default {
       descending: "Сортувати за спаданням",
     },
     // Card size
+    sideCamera: 'Трансляція поруч із картками',
     cardSize: {
       small: "Маленькі картки",
       medium: "Середні картки",

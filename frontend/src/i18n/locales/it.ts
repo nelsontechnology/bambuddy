@@ -352,6 +352,7 @@ export default {
       descending: 'Ordina decrescente',
     },
     // Card size
+    sideCamera: 'Vista live accanto alle schede',
     cardSize: {
       small: 'Schede piccole',
       medium: 'Schede medie',

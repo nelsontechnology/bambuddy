@@ -352,6 +352,7 @@ export default {
       descending: 'Sortera fallande',
     },
     // Card size
+    sideCamera: 'Liveläge bredvid korten',
     cardSize: {
       small: 'Små kort',
       medium: 'Mellanstora kort',

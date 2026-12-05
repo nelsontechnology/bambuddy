@@ -354,6 +354,7 @@ export default {
       descending: 'Sortuj malejąco',
     },
     // Card size
+    sideCamera: 'Podgląd na żywo obok kart',
     cardSize: {
       small: 'Małe karty',
       medium: 'Średnie karty',

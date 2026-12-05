@@ -352,6 +352,7 @@ export default {
       descending: 'Azalan sırala',
     },
     // Kart boyutu
+    sideCamera: 'Kartların yanında canlı görüntü',
     cardSize: {
       small: 'Küçük kartlar',
       medium: 'Orta kartlar',
