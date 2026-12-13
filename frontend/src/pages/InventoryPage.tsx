@@ -7,7 +7,7 @@ import {
   Search, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
   TrendingDown, Layers, Printer, AlertTriangle, X, Clock, LayoutGrid, TableProperties, Columns,
   ArrowUp, ArrowDown, ArrowUpDown, Group, ChevronDown, Check, RefreshCw, TrendingUp, Lock, Copy, Eraser, MapPin,
-  Upload, Download, Store, QrCode,
+  Upload, Download, Store, QrCode, PackagePlus,
 } from 'lucide-react';
 import { ForecastPanel } from '../components/ForecastPanel';
 import { api, spoolbuddyApi, ApiError } from '../api/client';
@@ -18,6 +18,7 @@ import { describeHASensorReading, iconForHASensor } from '../utils/haSensorDispl
 import { buildFilamentBackground } from '../components/filamentSwatchHelpers';
 import {SpoolFormModal, type SpoolFormMode} from '../components/SpoolFormModal';
 import { QrAssignTargetModal } from '../components/QrAssignTargetModal';
+import { ReceiveSpoolsModal } from '../components/ReceiveSpoolsModal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { ColumnConfigModal, type ColumnConfig } from '../components/ColumnConfigModal';
 import { LabelTemplatePickerModal } from '../components/LabelTemplatePickerModal';
@@ -670,6 +671,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true }: { spo
   // Scan-to-location (#1574): pick a target (AMS slot or storage), then scan a
   // spool's QR with the in-page camera — handled entirely inside the modal.
   const [qrTargetModalOpen, setQrTargetModalOpen] = useState(false);
+  const [receiveModalOpen, setReceiveModalOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<
     | { type: 'delete' | 'archive' | 'reset-consumed-counter'; spoolId: number }
     | { type: 'reset-all-consumed-counters' }
@@ -1702,12 +1704,26 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true }: { spo
             <QrCode className="w-4 h-4" />
             {t('inventory.qrAssign.button')}
           </Button>
+          {!spoolmanMode && (
+            <Button variant="secondary" onClick={() => setReceiveModalOpen(true)}>
+              <PackagePlus className="w-4 h-4" />
+              {t('inventory.receive.button')}
+            </Button>
+          )}
           <Button onClick={() => setFormModal({ spool: null, mode: 'create' })}>
             <Plus className="w-4 h-4" />
             {t('inventory.addSpool')}
           </Button>
         </div>
       </div>
+
+      {receiveModalOpen && (
+        <ReceiveSpoolsModal
+          isOpen={receiveModalOpen}
+          onClose={() => setReceiveModalOpen(false)}
+          spoolmanMode={spoolmanMode}
+        />
+      )}
 
       {qrTargetModalOpen && (
         <QrAssignTargetModal
