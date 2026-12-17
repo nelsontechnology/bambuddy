@@ -1,0 +1,83 @@
+"""Fork (ACME Printworks): POST /api/v1/printers/{id}/plate-check-height moves the plate to a fixed Z for the
+camera plate check, only when that is known to be safe."""
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+from httpx import AsyncClient
+
+
+def _client(state="FINISH", layers=40, nozzle="0.4"):
+    c = MagicMock()
+    c.send_gcode.return_value = True
+    c.state = SimpleNamespace(state=state, total_layers=layers, nozzles=[SimpleNamespace(nozzle_diameter=nozzle)])
+    return c
+
+
+async def _post(async_client, printer_id, query, client):
+    with patch("backend.app.api.routes.printers.printer_manager") as pm:
+        pm.get_client.return_value = client
+        return await async_client.post(f"/api/v1/printers/{printer_id}/plate-check-height?{query}")
+
+
+class TestPlateCheckHeight:
+    @pytest.mark.asyncio
+    async def test_absolute_move_after_a_print(self, async_client: AsyncClient, printer_factory):
+        p = await printer_factory(name="P1")
+        c = _client()
+        r = await _post(async_client, p.id, "z=100", c)
+        assert r.status_code == 200
+        assert c.send_gcode.call_args[0][0].splitlines() == ["G90", "G1 Z100.00 F1200"]
+        assert "M211" not in c.send_gcode.call_args[0][0]
+
+    @pytest.mark.asyncio
+    async def test_refuses_when_the_last_print_may_be_too_tall(self, async_client: AsyncClient, printer_factory):
+        p = await printer_factory(name="P1")
+        c = _client(layers=400)  # up to 129 mm with 0.32 mm layers
+        r = await _post(async_client, p.id, "z=100", c)
+        assert r.status_code == 409
+        c.send_gcode.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_bigger_nozzle_counts_thicker_layers(self, async_client: AsyncClient, printer_factory):
+        p = await printer_factory(name="P1")
+        c = _client(layers=150, nozzle="0.8")  # 150 x 0.64 + 1 = 97 mm
+        r = await _post(async_client, p.id, "z=100", c)
+        assert r.status_code == 409
+
+    @pytest.mark.asyncio
+    async def test_never_during_a_print(self, async_client: AsyncClient, printer_factory):
+        p = await printer_factory(name="P1")
+        for st in ("RUNNING", "PREPARE", "PAUSE"):
+            c = _client(state=st)
+            r = await _post(async_client, p.id, "z=100&home=true", c)
+            assert r.status_code == 409
+            c.send_gcode.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_idle_needs_home(self, async_client: AsyncClient, printer_factory):
+        p = await printer_factory(name="P1")
+        c = _client(state="IDLE")
+        r = await _post(async_client, p.id, "z=100", c)
+        assert r.status_code == 409
+        c.send_gcode.assert_not_called()
+        r = await _post(async_client, p.id, "z=100&home=true", c)
+        assert r.status_code == 200
+        assert c.send_gcode.call_args[0][0].splitlines() == ["G28", "G90", "G1 Z100.00 F1200"]
+
+    @pytest.mark.asyncio
+    async def test_unknown_height_refused(self, async_client: AsyncClient, printer_factory):
+        p = await printer_factory(name="P1")
+        c = _client(layers=0)
+        r = await _post(async_client, p.id, "z=100", c)
+        assert r.status_code == 409
+
+    @pytest.mark.asyncio
+    async def test_range(self, async_client: AsyncClient, printer_factory):
+        p = await printer_factory(name="P1")
+        for z in ("5", "300"):
+            c = _client()
+            r = await _post(async_client, p.id, f"z={z}", c)
+            assert r.status_code == 400
+            c.send_gcode.assert_not_called()
