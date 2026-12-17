@@ -4566,6 +4566,90 @@ async def home_axes(
     return {"success": True, "message": "Full auto-home sequence sent"}
 
 
+# Fork (ACME Printworks): the camera plate check compares against empty-plate photos, and Bambu's end G-code
+# leaves the plate at a height that depends on how tall the print was. Moving the plate to one fixed absolute
+# Z before every check (and before calibrating) makes the photos comparable.
+_CHECK_HEIGHT_MIN_MM = 10.0
+_CHECK_HEIGHT_MAX_MM = 250.0  # inside the Z travel of every Bambu model this is used on (H2 series: 325+ mm)
+_CHECK_HEIGHT_CLEARANCE_MM = 10.0
+_BUSY_STATES = {"RUNNING", "PREPARE", "PAUSE", "SLICING", "INIT"}
+
+
+@router.post("/{printer_id}/plate-check-height")
+async def move_plate_to_check_height(
+    printer_id: int,
+    z: float = Query(..., description="Absolute Z (nozzle-to-plate gap, mm) to move the plate to"),
+    home: bool = Query(
+        False,
+        description="Run the full auto-home first. Only when a person has confirmed the plate is empty: "
+        "Z homing taps the plate with the nozzle.",
+    ),
+    _=RequirePrinterPermissionIfAuthEnabled(Permission.PRINTERS_CONTROL),
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    """Move the plate to a fixed absolute Z for the camera plate check.
+
+    Safety, since the firmware does not enforce soft endstops on MQTT G-code (#2579):
+
+    * Never while a print is running or starting.
+    * Without ``home``, only in FINISH or FAILED: the printer homed for that print, so absolute Z is
+      trustworthy. After a power cycle (IDLE) the position is unknown and ``home`` is required.
+    * Without ``home``, the target must clear the last print with room to spare. Its height is bounded
+      from the printer's own layer count and the largest layer height its nozzle allows (0.8 x diameter,
+      at least 0.32 mm), plus 1 mm for the first layer, so the bound is never below the real top.
+    * The target is kept between 10 and 250 mm.
+    """
+    if not (_CHECK_HEIGHT_MIN_MM <= z <= _CHECK_HEIGHT_MAX_MM):
+        raise HTTPException(400, f"z must be between {_CHECK_HEIGHT_MIN_MM:.0f} and {_CHECK_HEIGHT_MAX_MM:.0f} mm")
+
+    result = await db.execute(select(Printer).where(Printer.id == printer_id))
+    printer = result.scalar_one_or_none()
+    if not printer:
+        raise HTTPException(404, "Printer not found")
+
+    client = printer_manager.get_client(printer_id)
+    if not client:
+        raise HTTPException(400, "Printer not connected")
+
+    state = client.state
+    gcode_state = str(getattr(state, "state", "") or "").upper()
+    if gcode_state in _BUSY_STATES:
+        raise HTTPException(409, f"Printer is {gcode_state}; the plate is not moved during a print")
+
+    print_top_max = None
+    if home:
+        gcode = f"G28\nG90\nG1 Z{z:.2f} F1200"
+    else:
+        if gcode_state not in ("FINISH", "FAILED"):
+            raise HTTPException(
+                409,
+                f"Printer is {gcode_state or 'in an unknown state'}: its position is only known right after a print. "
+                "Home it first (home=true, plate empty).",
+            )
+        layers = int(getattr(state, "total_layers", 0) or 0)
+        if layers <= 0:
+            raise HTTPException(409, "The last print's height is unknown; not moving the plate")
+        diameters = []
+        for n in getattr(state, "nozzles", None) or []:
+            try:
+                diameters.append(float(getattr(n, "nozzle_diameter", "") or 0))
+            except (TypeError, ValueError):
+                pass
+        nozzle = max(diameters) if diameters and max(diameters) > 0 else 0.4
+        print_top_max = layers * max(0.32, 0.8 * nozzle) + 1.0
+        if z < print_top_max + _CHECK_HEIGHT_CLEARANCE_MM:
+            raise HTTPException(
+                409,
+                f"The last print may be up to {print_top_max:.0f} mm tall; Z{z:.0f} would not clear it",
+            )
+        gcode = f"G90\nG1 Z{z:.2f} F1200"
+
+    if not client.send_gcode(gcode):
+        raise HTTPException(500, "Failed to send the plate move")
+    logger.info("[PLATE-CHECK-HEIGHT] printer %s: plate to Z%.2f%s", printer_id, z, " after homing" if home else "")
+    return {"success": True, "z": z, "homed": home, "print_top_max": print_top_max}
+
+
 @router.post("/{printer_id}/hms/clear")
 async def clear_hms_errors(
     printer_id: int,
