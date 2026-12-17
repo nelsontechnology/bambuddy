@@ -81,3 +81,37 @@ class TestPlateCheckHeight:
             r = await _post(async_client, p.id, f"z={z}", c)
             assert r.status_code == 400
             c.send_gcode.assert_not_called()
+
+
+class TestPlateCheckHeightArchive:
+    @pytest.mark.asyncio
+    async def test_fine_layers_from_matching_archive(self, async_client: AsyncClient, printer_factory, db_session):
+        from backend.app.models.archive import PrintArchive
+
+        p = await printer_factory(name="P1")
+        db_session.add(
+            PrintArchive(
+                printer_id=p.id, filename="a.3mf", file_path="a.3mf", file_size=1, total_layers=1800, layer_height=0.04
+            )
+        )
+        await db_session.commit()
+        c = _client(layers=1800)  # 1800 x 0.04 + 1 = 73 mm, not 577 mm
+        r = await _post(async_client, p.id, "z=100", c)
+        assert r.status_code == 200, r.text
+        assert abs(r.json()["print_top_max"] - 73.0) < 0.01
+
+    @pytest.mark.asyncio
+    async def test_archive_with_other_layer_count_ignored(self, async_client: AsyncClient, printer_factory, db_session):
+        from backend.app.models.archive import PrintArchive
+
+        p = await printer_factory(name="P1")
+        db_session.add(
+            PrintArchive(
+                printer_id=p.id, filename="a.3mf", file_path="a.3mf", file_size=1, total_layers=50, layer_height=0.04
+            )
+        )
+        await db_session.commit()
+        c = _client(layers=1800)
+        r = await _post(async_client, p.id, "z=100", c)
+        assert r.status_code == 409
+        c.send_gcode.assert_not_called()

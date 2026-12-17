@@ -4637,6 +4637,25 @@ async def move_plate_to_check_height(
                 pass
         nozzle = max(diameters) if diameters and max(diameters) > 0 else 0.4
         print_top_max = layers * max(0.32, 0.8 * nozzle) + 1.0
+        # Tighter when Bambuddy archived that print: its sliced layer height, but only if the archive's layer
+        # count matches what the printer itself reported (two independent sources, as in the plate restore).
+        from backend.app.models.archive import PrintArchive
+
+        archived = (
+            await db.execute(
+                select(PrintArchive)
+                .where(PrintArchive.printer_id == printer_id, PrintArchive.deleted_at.is_(None))
+                .order_by(PrintArchive.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if (
+            archived is not None
+            and archived.total_layers == layers
+            and archived.layer_height
+            and 0 < archived.layer_height <= 1.0
+        ):
+            print_top_max = min(print_top_max, layers * archived.layer_height + 1.0)
         if z < print_top_max + _CHECK_HEIGHT_CLEARANCE_MM:
             raise HTTPException(
                 409,
