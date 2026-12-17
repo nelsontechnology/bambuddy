@@ -2,7 +2,7 @@
 camera plate check, only when that is known to be safe."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from httpx import AsyncClient
@@ -62,9 +62,35 @@ class TestPlateCheckHeight:
         r = await _post(async_client, p.id, "z=100", c)
         assert r.status_code == 409
         c.send_gcode.assert_not_called()
-        r = await _post(async_client, p.id, "z=100&home=true", c)
-        assert r.status_code == 200
-        assert c.send_gcode.call_args[0][0].splitlines() == ["G28", "G90", "G1 Z100.00 F1200"]
+        with patch("backend.app.api.routes.printers.spawn_background_task") as spawn:
+            r = await _post(async_client, p.id, "z=100&home=true", c)
+            assert r.status_code == 200
+            # Homing alone first; the move is a separate command after homing (the H3C dropped a combined one).
+            assert c.send_gcode.call_args[0][0] == "G28"
+            assert spawn.call_count == 1
+            spawn.call_args[0][0].close()
+        assert r.json()["move_after_s"] > 0
+
+    @pytest.mark.asyncio
+    async def test_move_after_home_sends_absolute_move(self):
+        from backend.app.api.routes import printers as routes
+
+        c = _client(state="IDLE")
+        c.state.stg_cur = -1
+        with patch.object(routes, "printer_manager") as pm, patch.object(routes.asyncio, "sleep", new=AsyncMock()):
+            pm.get_client.return_value = c
+            await routes._move_after_home(1, 100)
+        assert c.send_gcode.call_args[0][0].splitlines() == ["G90", "G1 Z100.00 F1200"]
+
+    @pytest.mark.asyncio
+    async def test_move_after_home_skips_when_a_print_started(self):
+        from backend.app.api.routes import printers as routes
+
+        c = _client(state="RUNNING")
+        with patch.object(routes, "printer_manager") as pm, patch.object(routes.asyncio, "sleep", new=AsyncMock()):
+            pm.get_client.return_value = c
+            await routes._move_after_home(1, 100)
+        c.send_gcode.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_unknown_height_refused(self, async_client: AsyncClient, printer_factory):
