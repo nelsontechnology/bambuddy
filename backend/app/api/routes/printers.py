@@ -4575,6 +4575,33 @@ _CHECK_HEIGHT_CLEARANCE_MM = 10.0
 _BUSY_STATES = {"RUNNING", "PREPARE", "PAUSE", "SLICING", "INIT"}
 
 
+_HOME_WAIT_S = 90  # a full G28 on the H series takes well under this
+_HOME_WAIT_MAX_S = 240
+
+
+async def _move_after_home(printer_id: int, z: float) -> None:
+    """Send the absolute plate move once the G28 sent by plate-check-height has finished."""
+    await asyncio.sleep(_HOME_WAIT_S)
+    waited = _HOME_WAIT_S
+    while waited < _HOME_WAIT_MAX_S:
+        client = printer_manager.get_client(printer_id)
+        state = getattr(client, "state", None) if client else None
+        if state is None:
+            logger.warning("[PLATE-CHECK-HEIGHT] printer %s: gone after homing; plate not moved", printer_id)
+            return
+        if str(getattr(state, "state", "") or "").upper() in _BUSY_STATES:
+            logger.warning("[PLATE-CHECK-HEIGHT] printer %s: a print started; plate not moved", printer_id)
+            return
+        if getattr(state, "stg_cur", -1) != 13:  # 13 = homing toolhead
+            break
+        await asyncio.sleep(5)
+        waited += 5
+    if client.send_gcode(f"G90\nG1 Z{z:.2f} F1200"):
+        logger.info("[PLATE-CHECK-HEIGHT] printer %s: homed; plate to Z%.2f", printer_id, z)
+    else:
+        logger.warning("[PLATE-CHECK-HEIGHT] printer %s: homed, but the plate move failed to send", printer_id)
+
+
 @router.post("/{printer_id}/plate-check-height")
 async def move_plate_to_check_height(
     printer_id: int,
@@ -4618,7 +4645,13 @@ async def move_plate_to_check_height(
 
     print_top_max = None
     if home:
-        gcode = f"G28\nG90\nG1 Z{z:.2f} F1200"
+        # Homing and the move go as two separate commands: an H-series printer (H3C) ran the G28 and dropped the
+        # move sent with it, leaving the plate at the bottom. The move follows once homing has had time to finish.
+        if not client.send_gcode("G28"):
+            raise HTTPException(500, "Failed to send the home command")
+        spawn_background_task(_move_after_home(printer_id, z), name=f"plate-check-height-{printer_id}")
+        logger.info("[PLATE-CHECK-HEIGHT] printer %s: homing, then plate to Z%.2f", printer_id, z)
+        return {"success": True, "z": z, "homed": True, "move_after_s": _HOME_WAIT_S, "print_top_max": None}
     else:
         if gcode_state not in ("FINISH", "FAILED"):
             raise HTTPException(
@@ -4637,6 +4670,25 @@ async def move_plate_to_check_height(
                 pass
         nozzle = max(diameters) if diameters and max(diameters) > 0 else 0.4
         print_top_max = layers * max(0.32, 0.8 * nozzle) + 1.0
+        # Tighter when Bambuddy archived that print: its sliced layer height, but only if the archive's layer
+        # count matches what the printer itself reported (two independent sources, as in the plate restore).
+        from backend.app.models.archive import PrintArchive
+
+        archived = (
+            await db.execute(
+                select(PrintArchive)
+                .where(PrintArchive.printer_id == printer_id, PrintArchive.deleted_at.is_(None))
+                .order_by(PrintArchive.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if (
+            archived is not None
+            and archived.total_layers == layers
+            and archived.layer_height
+            and 0 < archived.layer_height <= 1.0
+        ):
+            print_top_max = min(print_top_max, layers * archived.layer_height + 1.0)
         if z < print_top_max + _CHECK_HEIGHT_CLEARANCE_MM:
             raise HTTPException(
                 409,
