@@ -8,10 +8,15 @@ import pytest
 from httpx import AsyncClient
 
 
-def _client(state="FINISH", layers=40, nozzle="0.4"):
+def _client(state="FINISH", layers=40, nozzle="0.4", reached=None):
     c = MagicMock()
     c.send_gcode.return_value = True
-    c.state = SimpleNamespace(state=state, total_layers=layers, nozzles=[SimpleNamespace(nozzle_diameter=nozzle)])
+    c.state = SimpleNamespace(
+        state=state,
+        total_layers=layers,
+        layer_num=layers if reached is None else reached,
+        nozzles=[SimpleNamespace(nozzle_diameter=nozzle)],
+    )
     return c
 
 
@@ -182,3 +187,31 @@ class TestPlateCheckHeightExact:
             assert r.status_code == 200, r.text
             r = await _post(async_client, p.id, "z=100", c)
             assert r.status_code == 409
+
+
+class TestPlateCheckHeightCancelled:
+    @pytest.mark.asyncio
+    async def test_cancelled_print_counts_only_layers_reached(self, async_client: AsyncClient, printer_factory):
+        p = await printer_factory(name="P1")
+        c = _client(state="FAILED", layers=303, reached=40)  # planned 98 mm, stopped at 40 layers: 13.8 mm
+        r = await _post(async_client, p.id, "z=100", c)
+        assert r.status_code == 200, r.text
+
+    @pytest.mark.asyncio
+    async def test_cancelled_print_never_uses_end_position(
+        self, async_client: AsyncClient, printer_factory, db_session
+    ):
+        from backend.app.models.archive import PrintArchive
+
+        p = await printer_factory(name="P1")
+        db_session.add(
+            PrintArchive(printer_id=p.id, filename="a.3mf", file_path="a.3mf", file_size=1, total_layers=780)
+        )
+        await db_session.commit()
+        c = _client(state="FAILED", layers=780, reached=779)
+        with (
+            patch("backend.app.utils.threemf_tools.extract_max_z_height_from_3mf", return_value=245.0),
+            patch("backend.app.utils.threemf_tools.extract_end_z_from_3mf", return_value=247.0),
+        ):
+            r = await _post(async_client, p.id, "z=250", c)
+        assert r.status_code == 409
