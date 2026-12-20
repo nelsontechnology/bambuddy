@@ -4669,7 +4669,10 @@ async def move_plate_to_check_height(
             except (TypeError, ValueError):
                 pass
         nozzle = max(diameters) if diameters and max(diameters) > 0 else 0.4
-        print_top_max = layers * max(0.32, 0.8 * nozzle) + 1.0
+        # A cancelled or failed print stopped at the layer it reached: only that much of it is on the plate.
+        reached = int(getattr(state, "layer_num", 0) or 0)
+        printed = reached if gcode_state == "FAILED" and 0 < reached < layers else layers
+        print_top_max = printed * max(0.32, 0.8 * nozzle) + 1.0
         # Tighter when Bambuddy archived that print: its sliced layer height, but only if the archive's layer
         # count matches what the printer itself reported (two independent sources, as in the plate restore).
         from backend.app.models.archive import PrintArchive
@@ -4682,14 +4685,28 @@ async def move_plate_to_check_height(
                 .limit(1)
             )
         ).scalar_one_or_none()
-        if (
-            archived is not None
-            and archived.total_layers == layers
-            and archived.layer_height
-            and 0 < archived.layer_height <= 1.0
-        ):
-            print_top_max = min(print_top_max, layers * archived.layer_height + 1.0)
-        if z < print_top_max + _CHECK_HEIGHT_CLEARANCE_MM:
+        end_z = None
+        # A layer or two either way: the printer's count and the 3MF's can differ by the prime/first layer.
+        if archived is not None and archived.total_layers and abs(archived.total_layers - layers) <= 2:
+            if archived.layer_height and 0 < archived.layer_height <= 1.0:
+                print_top_max = min(print_top_max, printed * archived.layer_height + 1.0)
+            # Exact, when the archived file says: the last layer's Z, and where the end G-code parked the plate.
+            if archived.file_path:
+                from backend.app.utils.threemf_tools import extract_end_z_from_3mf, extract_max_z_height_from_3mf
+
+                path = settings.base_dir / archived.file_path
+                plate = archived.plate_id or 1
+                try:
+                    top = await asyncio.to_thread(extract_max_z_height_from_3mf, path, plate)
+                    if top is not None and top > 0:
+                        print_top_max = min(print_top_max, top + 0.5)
+                    end_z = await asyncio.to_thread(extract_end_z_from_3mf, path, plate)
+                except Exception:  # unreadable archive: keep the conservative bound
+                    logger.debug("[PLATE-CHECK-HEIGHT] archive %s unreadable", archived.id, exc_info=True)
+        # Moving the plate down from where the print's own end G-code left it never closes the gap. Only after
+        # a print that ran its end G-code: a cancelled one stops wherever the cancel routine leaves it.
+        moving_down = gcode_state == "FINISH" and end_z is not None and z >= end_z
+        if not moving_down and z < print_top_max + _CHECK_HEIGHT_CLEARANCE_MM:
             raise HTTPException(
                 409,
                 f"The last print may be up to {print_top_max:.0f} mm tall; Z{z:.0f} would not clear it",
